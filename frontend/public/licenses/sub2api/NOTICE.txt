@@ -1,0 +1,24 @@
+Sub2API authentication components
+
+Source https://github.com/Wei-Shaw/sub2api
+Revision 15871f904056f548dd874a1d069ffc6cdf777b78
+License GNU Lesser General Public License version 3 or later
+
+frontend/src/features/auth/sub2api-auth-error.ts is copied from
+frontend/src/utils/authError.ts at the revision above.
+
+frontend/src/features/auth/login-page.tsx adapts the email/password form structure,
+password visibility control and disabled-submission states of
+frontend/src/views/auth/LoginView.vue to React and AgentHub Cookie sessions.
+This adaptation is provided under LGPL-3.0-or-later.
+
+Changes made November 17 2026
+React components, Chinese reading workspace, local Cookie API integration,
+registration fields, backend-enabled demo and WeChat entry points.
+
+Corresponding source is distributed with AgentHub at the paths listed above.
+These components may be modified and replaced in the source build.
+License texts accompany this notice in COPYING and COPYING.LESSER.
+
+New API was consulted for login UX and session-flow reference.
+https://github.com/QuantumNous/new-api

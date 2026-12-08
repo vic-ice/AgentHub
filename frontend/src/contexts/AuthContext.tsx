@@ -1,131 +1,113 @@
-/**
- * Authentication context for AgentHub
- *
- * Provides user authentication state and methods throughout the app
- */
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { requestJson, setCurrentUserId } from "@/lib/api";
 
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
-import { requestJson } from '@/lib/api';
-import { formatErrorForDisplay } from '@/lib/errors';
-
-// User type
 export interface User {
   id: string;
   display_name: string;
   is_mock_user: boolean;
 }
-
-// Auth state
-interface AuthState {
+type AuthStatus = { authenticated: boolean; user?: User | null };
+type Credentials = { email: string; password: string };
+interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-}
-
-// Auth context type
-interface AuthContextType extends AuthState {
   login: (token: string) => Promise<void>;
+  loginWithPassword: (credentials: Credentials) => Promise<void>;
+  register: (input: Credentials & { display_name: string }) => Promise<void>;
+  loginDemo: (userId: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
-
-// Create context
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-type AuthStatusResponse = { authenticated: boolean; user?: User | null };
-
-interface AuthProviderProps {
-  children: ReactNode;
-}
-
-export function AuthProvider({ children }: AuthProviderProps) {
-  const [state, setState] = useState<AuthState>({
-    user: null,
-    isAuthenticated: false,
-    isLoading: true,
-  });
-
-  // Fetch current user from API
-  const fetchUser = useCallback(async (): Promise<User | null> => {
-    try {
-      const data = await requestJson<AuthStatusResponse>('/auth/status', {
-        credentials: 'include', // Include cookies
-      });
-
-      if (data.authenticated && data.user) {
-        return data.user;
-      }
-
-      return null;
-    } catch (error) {
-      console.error('[Auth] Failed to fetch user:', formatErrorForDisplay(error));
-      return null;
-    }
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [isLoading, setLoading] = useState(true);
+  const requestVersion = useRef(0);
+  const applyUser = useCallback((next: User | null) => {
+    setCurrentUserId(next?.id ?? null);
+    setUser(next);
+    setLoading(false);
   }, []);
-
-  // Refresh user state
   const refreshUser = useCallback(async () => {
-    const user = await fetchUser();
-    setState({
-      user,
-      isAuthenticated: !!user,
-      isLoading: false,
-    });
-  }, [fetchUser]);
-
-  // Login with token (set cookie and refresh)
-  const login = useCallback(async (_token: string) => {
-    // Token is already set in cookie by WebSocket handler
-    // Just refresh user state
-    await refreshUser();
-  }, [refreshUser]);
-
-  // Logout
-  const logout = useCallback(async () => {
+    const version = requestVersion.current += 1;
     try {
-      await requestJson<void>('/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-      });
-    } catch (error) {
-      console.error('[Auth] Logout failed:', formatErrorForDisplay(error));
+      const result = await requestJson<AuthStatus>("/auth/status");
+      if (version === requestVersion.current)
+        applyUser(result.authenticated ? (result.user ?? null) : null);
+    } catch {
+      if (version === requestVersion.current) applyUser(null);
     }
-
-    // Clear state
-    setState({
-      user: null,
-      isAuthenticated: false,
-      isLoading: false,
-    });
-  }, []);
-
-  // Initial fetch on mount
+  }, [applyUser]);
+  const authenticate = useCallback(
+    async (path: string, payload: object) => {
+      requestVersion.current += 1;
+      const result = await requestJson<AuthStatus>(path, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (!result.authenticated || !result.user)
+        throw new Error("登录未完成，请重试");
+      applyUser(result.user);
+      localStorage.setItem("agenthub_session_changed", String(Date.now()));
+    },
+    [applyUser],
+  );
+  const logout = useCallback(async () => {
+    await requestJson("/auth/logout", { method: "POST" });
+    requestVersion.current += 1;
+    applyUser(null);
+    localStorage.removeItem("agenthub_user_id");
+    localStorage.setItem("agenthub_session_changed", String(Date.now()));
+  }, [applyUser]);
   useEffect(() => {
-    refreshUser();
-  }, [refreshUser]);
-
-  const value: AuthContextType = {
-    ...state,
-    login,
-    logout,
-    refreshUser,
-  };
-
+    void refreshUser();
+    const expired = () => {
+      requestVersion.current += 1;
+      applyUser(null);
+    };
+    const sync = (event: StorageEvent) => {
+      if (event.key === "agenthub_session_changed") void refreshUser();
+    };
+    window.addEventListener("agenthub:session-expired", expired);
+    window.addEventListener("storage", sync);
+    return () => {
+      requestVersion.current += 1;
+      window.removeEventListener("agenthub:session-expired", expired);
+      window.removeEventListener("storage", sync);
+    };
+  }, [applyUser, refreshUser]);
   return (
-    <AuthContext.Provider value={value}>
+    <AuthContext.Provider
+      value={{
+        user,
+        isAuthenticated: Boolean(user),
+        isLoading,
+        login: refreshUser,
+        refreshUser,
+        logout,
+        loginWithPassword: (credentials) =>
+          authenticate("/auth/login", credentials),
+        register: (input) => authenticate("/auth/register", input),
+        loginDemo: (userId) =>
+          authenticate("/auth/mock-login", { user_id: userId }),
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
 }
-
-// Hook to use auth context
-export function useAuth(): AuthContextType {
+export function useAuth() {
   const context = useContext(AuthContext);
-  if (context === undefined) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
+  if (!context) throw new Error("useAuth must be used within an AuthProvider");
   return context;
 }
-
-// Export context for advanced usage
-export { AuthContext };

@@ -7,12 +7,15 @@ This module provides:
 """
 
 import logging
+import re
+from time import monotonic
 from uuid import UUID
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi.responses import Response, JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from cachetools import TTLCache
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infra.config import get_settings
@@ -21,6 +24,7 @@ from app.infra.security import create_access_token, verify_token
 from app.infra.auth import get_current_user_optional
 from app.crud import get_user, get_mock_users, get_user_by_channel_user_id
 from app.models.user import User
+from app.services.account_auth import register_account, authenticate_account
 
 
 logger = logging.getLogger(__name__)
@@ -38,6 +42,43 @@ class MockLoginRequest(BaseModel):
     """Request for mock user login."""
 
     user_id: UUID
+
+
+class PasswordLoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        value = value.strip().lower()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("请输入有效的邮箱地址")
+        return value
+
+
+class RegisterRequest(PasswordLoginRequest):
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(min_length=1, max_length=64)
+
+    @field_validator("display_name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("请输入姓名或昵称")
+        return value
+
+
+_auth_attempts: TTLCache = TTLCache(maxsize=10000, ttl=300, timer=monotonic)
+
+
+def _limit_auth_attempts(request: Request) -> None:
+    key = (request.client.host if request.client else "unknown", request.url.path)
+    count = _auth_attempts.get(key, 0)
+    if count >= 20:
+        raise HTTPException(status_code=429, detail="操作过于频繁，请五分钟后重试", headers={"Retry-After": "300"})
+    _auth_attempts[key] = count + 1
 
 
 class UserResponse(BaseModel):
@@ -77,11 +118,7 @@ def _create_auth_cookie_response(user: User) -> Response:
     token = create_access_token(subject=str(user.id))
 
     # Build cookie response
-    response = Response(
-        status_code=status.HTTP_200_OK,
-        content="Login successful",
-        media_type="text/plain",
-    )
+    response = JSONResponse(content={"authenticated": True, "user": UserResponse.model_validate(user).model_dump(mode="json")})
 
     response.set_cookie(
         key=settings.JWT_COOKIE_NAME,
@@ -99,6 +136,25 @@ def _create_auth_cookie_response(user: User) -> Response:
 # ============================================================================
 # API Endpoints
 # ============================================================================
+
+
+@router.post("/register")
+async def register(payload: RegisterRequest, request: Request, session: AsyncSession = Depends(get_async_session)) -> Response:
+    _limit_auth_attempts(request)
+    user = await register_account(session, payload.email, payload.password, payload.display_name)
+    return _create_auth_cookie_response(user)
+
+
+@router.post("/login")
+async def password_login(payload: PasswordLoginRequest, request: Request, session: AsyncSession = Depends(get_async_session)) -> Response:
+    _limit_auth_attempts(request)
+    user = await authenticate_account(session, payload.email, payload.password)
+    return _create_auth_cookie_response(user)
+
+
+@router.get("/options")
+async def auth_options() -> dict:
+    return {"password_login": True, "registration": True, "demo_login": get_settings().is_dev, "wechat_login": True}
 
 
 @router.get("/status", response_model=AuthStatusResponse)
@@ -173,11 +229,7 @@ async def logout() -> Response:
     """
     settings = get_settings()
 
-    response = Response(
-        status_code=status.HTTP_200_OK,
-        content="Logout successful",
-        media_type="text/plain",
-    )
+    response = JSONResponse(content={"authenticated": False})
 
     response.delete_cookie(
         key=settings.JWT_COOKIE_NAME,

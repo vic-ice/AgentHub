@@ -48,11 +48,15 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json")
   if (!headers.has("X-Request-ID")) headers.set("X-Request-ID", createClientRequestId())
   const response = await fetch(`${apiBaseUrl}${path}`, {
+    credentials: "include",
     ...init,
     headers,
   })
 
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("/auth/")) {
+      window.dispatchEvent(new Event("agenthub:session-expired"))
+    }
     await throwApiError(response)
   }
 
@@ -64,7 +68,7 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
   if (!text) {
     return undefined as T
   }
-  return JSON.parse(text) as T
+  return (response.headers.get("content-type")?.includes("application/json") ? JSON.parse(text) : text) as T
 }
 
 // ── User scoping helper ───────────────────────────────────────────────────────
@@ -93,9 +97,10 @@ export async function listConversations(
 ): Promise<{ conversations: ConversationInDB[]; total: number }> {
   const response = await fetch(
     `${apiBaseUrl}/chat/conversations?${userIdQuery()}&limit=${limit}&offset=${offset}`,
-    { headers: { "X-Request-ID": createClientRequestId() } },
+    { credentials: "include", headers: { "X-Request-ID": createClientRequestId() } },
   )
   if (!response.ok) {
+    if (response.status === 401) window.dispatchEvent(new Event("agenthub:session-expired"))
     await throwApiError(response)
   }
   const conversations = (await response.json()) as ConversationInDB[]
@@ -457,6 +462,7 @@ export async function streamChat(
   signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetch(`${apiBaseUrl}/chat/stream`, {
+    credentials: "include",
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -467,6 +473,7 @@ export async function streamChat(
   })
 
   if (!response.ok) {
+    if (response.status === 401) window.dispatchEvent(new Event("agenthub:session-expired"))
     await throwApiError(response)
   }
 

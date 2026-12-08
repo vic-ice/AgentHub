@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 _system_llm_instance: ChatLiteLLM | None = None
 
 
-def init_system_llm() -> ChatLiteLLM:
+def init_system_llm() -> ChatLiteLLM | None:
     """Internal: Initialize system-level LLM from .env.
 
     Called by init_models() during startup.
@@ -53,6 +53,9 @@ def init_system_llm() -> ChatLiteLLM:
         return _system_llm_instance
 
     settings = get_settings()
+    if settings.SYSTEM_DEFAULT_LLM_MODEL is None and settings.SYSTEM_DEFAULT_LLM_API_KEY is None:
+        logger.info("System model is not configured; account and model setup are available")
+        return None
     # validate_system_default_llm guarantees these are present and valid
     assert settings.SYSTEM_DEFAULT_LLM_MODEL is not None
     assert settings.SYSTEM_DEFAULT_LLM_API_KEY is not None
@@ -120,7 +123,11 @@ def get_system_llm() -> ChatLiteLLM:
         RuntimeError: If init_models() hasn't been called during lifespan.
     """
     if _system_llm_instance is None:
-        raise RuntimeError(
-            "System LLM not initialized — call init_models() during lifespan startup"
-        )
+        from app.infra.llm.manager import get_model_manager
+        from app.infra.llm.factory import get_llm
+
+        model_id = get_model_manager().default_llm_id
+        if model_id:
+            return get_llm(model_id, thinking_mode=False)
+        raise RuntimeError("请先在模型与服务中配置默认对话模型")
     return _system_llm_instance

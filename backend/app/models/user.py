@@ -3,7 +3,7 @@
 from uuid import UUID, uuid4
 from datetime import datetime
 
-from sqlalchemy import Boolean, String, DateTime, Uuid
+from sqlalchemy import Boolean, String, DateTime, Uuid, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infra.database import Base
@@ -46,3 +46,16 @@ class User(Base):
     user_channels: Mapped[list["UserChannel"]] = relationship(
         "UserChannel", back_populates="user", cascade="all, delete-orphan"
     )
+
+
+class UserCredential(Base):
+    """Optional password credential, keeping existing channel users intact."""
+
+    __tablename__ = "user_credentials"
+
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    email: Mapped[str] = mapped_column(String(254), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

@@ -51,6 +51,7 @@ import type {
   ToolCallInfo,
 } from "@/types"
 import { MarkdownContent } from "@/components/ui/markdown-content"
+import { ReadingOperationReceipt } from "./reading-operation-receipt"
 import { Separator } from "@/components/ui/separator"
 import { useI18n } from "@/i18n"
 import {
@@ -4146,6 +4147,8 @@ export function ChatMessageItem({
               {message.content}
             </p>
           )}
+
+          {isAI && !isStreaming && <ReadingOperationReceipt tools={allTools} publishedReceipts={message.custom_data?.reading_receipts} />}
 
           {sources.length > 0 ? (
             <details className="mt-5 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-3 text-xs">

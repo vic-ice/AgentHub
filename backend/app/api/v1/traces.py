@@ -209,7 +209,7 @@ async def get_trace_dag_by_request_id(
     """
     await _verify_trace_owner(db, thread_id, user_id)
 
-    dag_data = await trace_crud.get_dag_by_request_id(db, request_id)
+    dag_data = await trace_crud.get_dag_by_request_id(db, request_id, thread_id=thread_id)
     if dag_data is None:
         raise HTTPException(
             status_code=404, detail="No execution DAG found for this request_id"

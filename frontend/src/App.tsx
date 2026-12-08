@@ -1,16 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { BookOpen, Brain, Languages, MessageSquare, Moon, PlugZap, SearchCheck, Share2, Sun, Settings } from "lucide-react"
-
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { BookOpen, Languages, Moon, Share2, Sun } from "lucide-react"
 
 import {
   createConversation,
@@ -39,10 +28,8 @@ import type {
 import { useThinkingMode } from "@/hooks/use-thinking-mode"
 import { useTheme } from "@/hooks/use-theme"
 import { useModels } from "@/hooks/use-models"
-import { useUser } from "@/hooks/use-user"
 import { useAuth } from "@/contexts/AuthContext"
 import {
-  ChatSidebar,
   ConversationRenameDialog,
   DeleteConversationDialog,
   MemoryManagementDialog,
@@ -52,8 +39,7 @@ import {
 } from "@/features/chat/components"
 import { ProviderConfigDialog } from "@/features/chat/components/provider-config-workbench-v2"
 import { AppProviderConfigDialog } from "@/features/chat/components/app-provider-config-dialog"
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
-import { Button } from "@/components/ui/button"
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import {
   getErrorMessage,
   isDefaultConversationTitle,
@@ -68,6 +54,8 @@ import {
 import { useI18n } from "@/i18n"
 import { HomePage } from "@/pages/home-page"
 import { ReadingHome } from "@/pages/reading-home"
+import { WorkspaceSidebar, WORKSPACE_LABELS, type WorkspaceView } from "@/features/workspace/workspace-sidebar"
+import { DiscoveryWorkspace } from "@/features/workspace/discovery-workspace"
 import { Toaster } from "@/components/ui/toaster"
 import { formatDiagnosticDetails } from "@/lib/errors"
 import {
@@ -112,22 +100,24 @@ function App() {
   const [hasMoreConversations, setHasMoreConversations] = useState(false)
   const [isLoadingMoreConversations, setIsLoadingMoreConversations] = useState(false)
 
-  // User selection state (for Jack/Rose mock users)
-  const { userId, currentUser, setUserId } = useUser()
-
-  // Auth context (for WeChat login)
-  const { user: authUser, isAuthenticated, isLoading: isAuthLoading, logout } = useAuth()
-
-  // Determine if user is logged in (either via mock user or WeChat)
-  // Priority: URL userId > mock userId > AuthContext
-  const effectiveUserId = userId || (authUser?.id) || null
-  const isLoggedIn = !!effectiveUserId || isAuthenticated
+  const {
+    user: authUser,
+    isAuthenticated,
+    isLoading: isAuthLoading,
+    logout,
+  } = useAuth()
+  const effectiveUserId = authUser?.id ?? null
+  const isLoggedIn = isAuthenticated
+  const currentUser = authUser
+    ? { id: authUser.id, name: authUser.display_name, gender: "male" as const }
+    : null
+  const setUserId = useCallback((id: string | null) => {
+    setCurrentUserId(id)
+    writeToUrl(id, null)
+  }, [])
 
   // Thinking mode state - persisted per conversation in localStorage
-  const {
-    thinkingMode,
-    setThinkingMode,
-  } = useThinkingMode(threadId)
+  const { thinkingMode, setThinkingMode } = useThinkingMode(threadId)
 
   // Model selection state - persisted per conversation in localStorage
   const {
@@ -136,12 +126,17 @@ function App() {
     getEffectiveModel,
     getSelectedModelInfo,
     refreshModels,
-    isLoading: isLoadingModels,
   } = useModels(threadId, isLoggedIn, effectiveUserId)
 
   // Handle user switch - go back to home page
   const handleSwitchUser = useCallback(async () => {
-    // Clear all conversation-related state to prevent data leakage between users
+    try {
+      await logout()
+    } catch (error) {
+      setAppError(getErrorMessage(error, "退出登录失败，请重试"))
+      return
+    }
+    // Clear cached conversation state after the Cookie session ends.
     setConversations([])
     setThreadId("")
     setMessages([])
@@ -162,8 +157,6 @@ function App() {
 
     setUserId(null)
     setCurrentUserId(null)
-    // Call AuthContext logout to properly clear auth state (for WeChat users)
-    await logout()
   }, [setUserId, logout, defaultConversationTitle])
 
   // Track if we need to re-initialize after user login
@@ -201,29 +194,71 @@ function App() {
   const [thinkingContent, setThinkingContent] = useState("") // Accumulated thinking content
 
   // Toggle for showing/hiding the sidebar process panel
-  const [showSidebarProcess, setShowSidebarProcess] = useState(true)
 
   // Selected request_id for viewing historical DAG
-  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null)
-  const [liveExecutionSteps, setLiveExecutionSteps] = useState<CompletedExecutionStep[]>([])
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
+    null,
+  )
+  const [liveExecutionSteps, setLiveExecutionSteps] = useState<
+    CompletedExecutionStep[]
+  >([])
 
-
-
-  const [renameTarget, setRenameTarget] = useState<ConversationInDB | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<ConversationInDB | null>(null)
+  const [renameTarget, setRenameTarget] = useState<ConversationInDB | null>(
+    null,
+  )
+  const [deleteTarget, setDeleteTarget] = useState<ConversationInDB | null>(
+    null,
+  )
   const [showShareDialog, setShowShareDialog] = useState(false)
   const [showMemoryDialog, setShowMemoryDialog] = useState(false)
   const [showProviderConfig, setShowProviderConfig] = useState(false)
   const [showAppProviderConfig, setShowAppProviderConfig] = useState(false)
-  const [showNoModelDialog, setShowNoModelDialog] = useState(false)
-  const [mainView, setMainView] = useState<"home" | "chat" | "research" | "bookshelf">(() => readThreadIdFromUrl() ? "chat" : "home")
+  const [mainView, setMainView] = useState<WorkspaceView>(() => {
+    const hash = window.location.hash.replace(/^#\//, "")
+    return hash in WORKSPACE_LABELS
+      ? (hash as WorkspaceView)
+      : readThreadIdFromUrl()
+        ? "chat"
+        : "home"
+  })
+  const [selectedBook, setSelectedBook] = useState<{
+    id?: string
+    title?: string
+  }>({})
+  const [settingsTab, setSettingsTab] = useState<"models" | "services">(
+    "models",
+  )
+  const [usageThreadId, setUsageThreadId] = useState("")
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    url.hash = `/${mainView}`
+    window.history.replaceState({}, "", url)
+  }, [mainView])
+  useEffect(() => {
+    const navigate = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          view: WorkspaceView
+          bookId?: string
+          title?: string
+        }>
+      ).detail
+      if (!detail || !(detail.view in WORKSPACE_LABELS)) return
+      setSelectedBook({ id: detail.bookId, title: detail.title })
+      setMainView(detail.view)
+    }
+    window.addEventListener("agenthub:navigate", navigate)
+    return () => window.removeEventListener("agenthub:navigate", navigate)
+  }, [])
 
   const abortControllerRef = useRef<AbortController | null>(null)
   const streamControllersRef = useRef<Map<string, AbortController>>(new Map())
   const streamingPlaceholderIdsRef = useRef<Map<string, string>>(new Map())
   const streamTokenBuffersRef = useRef<Map<string, string>>(new Map())
   const streamTokenFramesRef = useRef<Map<string, number>>(new Map())
-  const conversationDraftsRef = useRef<Map<string, LocalChatMessage[]>>(new Map())
+  const conversationDraftsRef = useRef<Map<string, LocalChatMessage[]>>(
+    new Map(),
+  )
   const activeThreadIdRef = useRef(threadId)
   const messagesRef = useRef<LocalChatMessage[]>(messages)
   const currentRequestIdRef = useRef<string | null>(null)
@@ -234,7 +269,9 @@ function App() {
     }
     streamTokenFramesRef.current.clear()
     streamTokenBuffersRef.current.clear()
-  }, [])
+    },
+    [],
+  )
   const isProcessingRef = useRef(false)
   const thinkingModeRef = useRef(thinkingMode)
   const effectiveModelRef = useRef<string | null>(null)
@@ -327,27 +364,18 @@ function App() {
 
   // Check if there are available models (active LLM/VLM)
   const hasAvailableModels = useMemo(() => {
-    return models.some(m =>
-      (m.model_type === "llm" || m.model_type === "vlm") &&
-      m.is_active
+    return models.some(
+      (m) => (m.model_type === "llm" || m.model_type === "vlm") && m.is_active,
     )
   }, [models])
-
-  // Show dialog when no models are available after initialization
-  useEffect(() => {
-    if (!isInitializing && !isLoadingConversation && !isLoadingModels) {
-      // Show dialog when no models are configured (including when models array is empty)
-      if (!hasAvailableModels) {
-        setShowNoModelDialog(true)
-      }
-    }
-  }, [isInitializing, isLoadingConversation, isLoadingModels, hasAvailableModels])
 
   // Write userId and threadId to URL
   // Use effectiveUserId to support both mock users and WeChat users
   const writeUrl = useCallback((nextThreadId: string | null) => {
     writeToUrl(effectiveUserId, nextThreadId)
-  }, [effectiveUserId])
+    },
+    [effectiveUserId],
+  )
 
   useEffect(() => {
     setCurrentUserId(effectiveUserId)
@@ -376,7 +404,9 @@ function App() {
         setConversations((prev) => {
           // Remove duplicates based on thread_id
           const existingIds = new Set(prev.map((c) => c.thread_id))
-          const uniqueNew = moreConversations.filter((c) => !existingIds.has(c.thread_id))
+          const uniqueNew = moreConversations.filter(
+            (c) => !existingIds.has(c.thread_id),
+          )
           return sortConversationsByUpdatedAt([...prev, ...uniqueNew])
         })
         setConversationsOffset((prev) => {
@@ -580,7 +610,9 @@ function App() {
         { localId: placeholderId, isStreaming: true },
       ),
     ])
-  }, [updateThreadMessages])
+    },
+    [updateThreadMessages],
+  )
 
   const flushStreamTokenBuffer = useCallback((targetThreadId: string) => {
     const frame = streamTokenFramesRef.current.get(targetThreadId)
@@ -609,11 +641,17 @@ function App() {
 
       return previous.map((message) =>
         message.local_id === placeholderId
-          ? { ...message, content: `${message.content}${buffered}`, is_streaming: true }
+            ? {
+                ...message,
+                content: `${message.content}${buffered}`,
+                is_streaming: true,
+              }
           : message,
       )
     })
-  }, [updateThreadMessages])
+    },
+    [updateThreadMessages],
+  )
 
   const addStreamToken = useCallback((token: string, targetThreadId: string) => {
     if (!token) return
@@ -626,7 +664,9 @@ function App() {
       flushStreamTokenBuffer(targetThreadId)
     })
     streamTokenFramesRef.current.set(targetThreadId, frame)
-  }, [flushStreamTokenBuffer])
+    },
+    [flushStreamTokenBuffer],
+  )
 
   const addMessageFromStream = useCallback(
     (message: ChatMessage, targetThreadId: string) => {
@@ -648,7 +688,9 @@ function App() {
 
           // If we have a placeholder, update it with new content
           if (placeholderId) {
-            const existingItem = previous.find(item => item.local_id === placeholderId)
+            const existingItem = previous.find(
+              (item) => item.local_id === placeholderId,
+            )
             const existingContent = existingItem?.content || ""
             const existingToolCalls = existingItem?.tool_calls || []
 
@@ -667,13 +709,21 @@ function App() {
               ? normalized.content.length >= existingContent.length
                 ? normalized.content
                 : existingContent
-              : (hasContent ? normalized.content : existingContent)
+              : hasContent
+                ? normalized.content
+                : existingContent
 
             // Merge tool calls: combine existing and new (avoid duplicates by id)
             const mergedToolCalls = hasToolCalls
-              ? [...existingToolCalls, ...normalized.tool_calls.filter(
-                (newTc) => !existingToolCalls.some((existingTc) => existingTc.id === newTc.id)
-              )]
+              ? [
+                  ...existingToolCalls,
+                  ...normalized.tool_calls.filter(
+                    (newTc) =>
+                      !existingToolCalls.some(
+                        (existingTc) => existingTc.id === newTc.id,
+                      ),
+                  ),
+                ]
               : existingToolCalls
 
             // Determine if this is the final response
@@ -789,7 +839,9 @@ function App() {
         return
       }
 
-      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      const reduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches
       if (reduceMotion || content.length < 48) {
         addMessageFromStream(message, targetThreadId)
         return
@@ -815,7 +867,10 @@ function App() {
         ),
       )
 
-      const targetFrames = Math.min(72, Math.max(24, Math.ceil(content.length / 9)))
+      const targetFrames = Math.min(
+        72,
+        Math.max(24, Math.ceil(content.length / 9)),
+      )
       const chunkSize = Math.max(1, Math.ceil(content.length / targetFrames))
       let visibleLength = 0
 
@@ -964,7 +1019,11 @@ function App() {
             },
           )
         } else {
-          const detailTarget = findRecentDetailRequestTarget(trimmed, messages, calledTools)
+          const detailTarget = findRecentDetailRequestTarget(
+            trimmed,
+            messages,
+            calledTools,
+          )
           if (detailTarget) {
             recordFollowUpSignal(
               "detail_requested",
@@ -990,8 +1049,9 @@ function App() {
             customData: quotedMessageId ? {
               quoted_message_id: quotedMessageId,
               user_content: userContent,
-            } : undefined
           }
+              : undefined,
+          },
         ),
       ])
 
@@ -1059,9 +1119,17 @@ function App() {
             if (event.type === "step.completed") {
               if (isTargetActive) {
                 setLiveExecutionSteps((previous) => {
-                  if (previous.some((item) => item.step_id === event.content.step.step_id)) {
+                  if (
+                    previous.some(
+                      (item) => item.step_id === event.content.step.step_id,
+                    )
+                  ) {
                     return previous
-                      .map((item) => item.step_id === event.content.step.step_id ? event.content.step : item)
+                      .map((item) =>
+                        item.step_id === event.content.step.step_id
+                          ? event.content.step
+                          : item,
+                      )
                       .sort((left, right) => left.order - right.order)
                   }
                   return [...previous, event.content.step].sort(
@@ -1236,7 +1304,9 @@ function App() {
               setActiveToolCall(toolCallEvent)
               // Add tool call info to list
               setCalledTools((prev) => {
-                const existing = prev.find((t) => t.id === event.content.tool_id)
+                const existing = prev.find(
+                  (t) => t.id === event.content.tool_id,
+                )
                 if (existing) {
                   return prev
                 }
@@ -1262,7 +1332,11 @@ function App() {
               setCalledTools((prev) =>
                 prev.map((t) =>
                   t.id === event.content.id
-                    ? { ...t, output: event.content.output, status: "completed" as const }
+                    ? {
+                        ...t,
+                        output: event.content.output,
+                        status: "completed" as const,
+                      }
                     : t,
                 ),
               )
@@ -1274,8 +1348,8 @@ function App() {
               const usage = event.content.usage
               console.log(
                 `[${event.content.node}] Token usage:`,
-                `input=${usage.input_tokens ?? 'N/A'}, output=${usage.output_tokens ?? 'N/A'},`,
-                `total=${usage.total_tokens ?? 'N/A'}`
+                `input=${usage.input_tokens ?? "N/A"}, output=${usage.output_tokens ?? "N/A"},`,
+                `total=${usage.total_tokens ?? "N/A"}`,
               )
               return
             }
@@ -1296,7 +1370,9 @@ function App() {
                 ...previous,
                 toLocalMessage({
                   type: "ai",
-                  content: t("error.streamPrefix", { details: streamErrorMessage }),
+                  content: t("error.streamPrefix", {
+                    details: streamErrorMessage,
+                  }),
                   request_id: event.request_id,
                 }),
               ])
@@ -1360,8 +1436,11 @@ function App() {
           setIsAgentThinking(false)
           setActiveToolCall(null)
           // Auto-select the latest request_id from messages
-          const currentMessages = conversationDraftsRef.current.get(targetThreadId) ?? []
-          const lastAiMessage = currentMessages.filter(m => m.type === "ai" && m.request_id).pop()
+          const currentMessages =
+            conversationDraftsRef.current.get(targetThreadId) ?? []
+          const lastAiMessage = currentMessages
+            .filter((m) => m.type === "ai" && m.request_id)
+            .pop()
           if (lastAiMessage?.request_id) {
             setSelectedRequestId(lastAiMessage.request_id)
           }
@@ -1446,8 +1525,12 @@ function App() {
 
   const startRenameConversation = useCallback((conversation: ConversationInDB) => {
     setRenameTarget(conversation)
-    setDraftTitle(sanitizeTitle(conversation.title) || defaultConversationTitle)
-  }, [defaultConversationTitle])
+      setDraftTitle(
+        sanitizeTitle(conversation.title) || defaultConversationTitle,
+      )
+    },
+    [defaultConversationTitle],
+  )
 
   const confirmDeleteConversation = useCallback(async () => {
     if (!deleteTarget) {
@@ -1568,9 +1651,13 @@ function App() {
             getConversationTitle(queryThreadId),
           ])
 
+          if (cancelled) return
+
           if (historyResult.status === "fulfilled") {
             setMessages(
-              historyResult.value.messages.map((message) => toLocalMessage(message)),
+              historyResult.value.messages.map((message) =>
+                toLocalMessage(message),
+              ),
             )
             // Auto-select the latest request_id (from last AI message)
             const lastAiMessage = historyResult.value.messages
@@ -1636,7 +1723,13 @@ function App() {
       }
       streamControllers.clear()
     }
-  }, [writeUrl, needsReinit, isLoggedIn, defaultConversationTitle])
+  }, [
+    writeUrl,
+    needsReinit,
+    isLoggedIn,
+    effectiveUserId,
+    defaultConversationTitle,
+  ])
 
   // Handle user login from home page
   const handleUserLogin = useCallback((user: UserInfo) => {
@@ -1645,7 +1738,9 @@ function App() {
     setCurrentUserId(user.id)
     // Trigger re-initialization after login to ensure proper data loading
     setNeedsReinit(true)
-  }, [setUserId])
+    },
+    [setUserId],
+  )
 
   // If still loading auth status, show nothing (or loading indicator)
   if (isAuthLoading) {
@@ -1670,61 +1765,101 @@ function App() {
     <>
       <SidebarProvider
         defaultOpen
-        className="h-screen min-h-0 overflow-hidden bg-[var(--background-elevated)]"
-        data-ui-revision="artistic-editorial-2026-08"
+        className="reading-app h-screen min-h-0 overflow-hidden"
+        data-ui-revision="reading-workspace-2026-11"
       >
-        <ChatSidebar
-          threadId={threadId}
+        <WorkspaceSidebar
+          view={mainView}
+          onNavigate={(view) => {
+            setSelectedBook({})
+            setMainView(view)
+          }}
+          userName={currentUser?.name ?? "读者"}
+          onLogout={() => void handleSwitchUser()}
           conversations={conversations}
+          threadId={threadId}
           onCreateConversation={resetToNewConversation}
-          disableCreateConversation={isInitializing || isLoadingConversation}
           onOpenConversation={(conversation) => {
             setMainView("chat")
-            void openConversation(
-              conversation.thread_id,
-              conversations,
-            )
+            void openConversation(conversation.thread_id, conversations)
           }}
           onRenameConversation={startRenameConversation}
           onDeleteConversation={setDeleteTarget}
           hasMore={hasMoreConversations}
-          isLoadingMore={isLoadingMoreConversations}
           onLoadMore={handleLoadMoreConversations}
-          onSwitchUser={handleSwitchUser}
-          currentUser={currentUser}
+          isLoadingMore={isLoadingMoreConversations}
         />
-
-        <SidebarInset className="min-h-0 overflow-hidden border-x border-border bg-background flex-1">
-          <header className="shrink-0 space-y-4 border-b border-border bg-background px-5 py-4 sm:px-8">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-base font-semibold text-foreground sm:text-lg">AI大模型图书馆智能书籍管理系统</p>
-              <p className="text-xs text-muted-foreground">个人阅读管理与智能推荐</p>
+        <SidebarInset className="workspace-inset min-h-0 min-w-0 overflow-hidden flex-1">
+          <header className="system-header">
+            <div className="flex min-w-0 items-center gap-3">
+              <SidebarTrigger className="min-[1100px]:hidden" />
+              <BookOpen size={22} className="hidden shrink-0 sm:block" />
+              <p>AI大模型图书馆智能书籍管理系统</p>
             </div>
-            <nav aria-label="主要功能导航" className="flex flex-wrap gap-2">
-              {([
-                { view: "home", label: "首页", icon: BookOpen },
-                { view: "chat", label: "智能对话", icon: MessageSquare },
-                { view: "bookshelf", label: "我的书架", icon: BookOpen },
-                { view: "memory", label: "长期记忆", icon: Brain },
-                { view: "research", label: "深度研究", icon: SearchCheck },
-              ] as const).map(({ view, label, icon: Icon }) => (
-                <Button key={view} size="sm" variant={(view === "memory" ? showMemoryDialog : mainView === view && !showMemoryDialog) ? "default" : "ghost"}
-                  aria-current={view !== "memory" && mainView === view ? "page" : undefined}
-                  aria-haspopup={view === "memory" ? "dialog" : undefined}
-                  onClick={() => view === "memory" ? setShowMemoryDialog(true) : setMainView(view)}>
-                  <Icon className="size-4" />{label}
-                </Button>
-              ))}
-            </nav>
-            <div aria-label="当前位置" className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span>当前位置：</span><button type="button" onClick={() => setMainView("home")} className="hover:text-foreground">首页</button>
-              {mainView !== "home" && <><span aria-hidden="true">/</span><span className="text-foreground">{mainView === "chat" ? "智能对话" : mainView === "bookshelf" ? "我的书架" : "深度研究"}</span></>}
+            <div className="system-header-actions">
+              <button
+                className="icon-button"
+                onClick={toggleTheme}
+                aria-label="切换主题"
+              >
+                {theme === "light" ? <Sun size={17} /> : <Moon size={17} />}
+              </button>
+              <button
+                className="icon-button"
+                onClick={toggleLocale}
+                aria-label="切换语言"
+              >
+                <Languages size={17} />
+              </button>
+              <span className="reader-avatar">
+                {currentUser?.name.slice(0, 1)}
+              </span>
+              <span className="hidden sm:inline">{currentUser?.name}</span>
             </div>
           </header>
+          <div className="workspace-breadcrumb">
+            <button onClick={() => setMainView("home")}>个人阅读空间</button>
+            <span>/</span>
+            <span>{WORKSPACE_LABELS[mainView]}</span>
+          </div>
+          <div className="workspace-content">
           <Suspense fallback={<WorkspacePanelFallback />}>
-            {mainView === "home" ? (
-              <ReadingHome userName={currentUser?.name} onOpenChat={() => setMainView("chat")} onOpenBookshelf={() => setMainView("bookshelf")} onOpenMemory={() => setShowMemoryDialog(true)} onOpenResearch={() => setMainView("research")} />
-            ) : mainView === "chat" ? (
+              {mainView === "home" && (
+                <ReadingHome
+                  modelAvailable={hasAvailableModels}
+                  onOpenModels={() => setMainView("settings")}
+                  userId={effectiveUserId}
+                  onOpenChat={() => setMainView("chat")}
+                  onOpenBookshelf={() => setMainView("bookshelf")}
+                  onOpenMemory={() => setMainView("memory")}
+                  onOpenResearch={() => setMainView("research")}
+                  onSend={(text) => {
+                    setMainView("chat")
+                    void handleSendMessage(text)
+                  }}
+                />
+              )}
+              {mainView === "chat" && (
+                <div className="chat-workspace">
+                  <div className="chat-workspace-heading">
+                    <h1>{conversationTitle || "智能对话"}</h1>
+                    <div className="workspace-actions">
+                      <button
+                        className="workspace-secondary"
+                        onClick={() => setMainView("execution")}
+                      >
+                        查看本轮执行
+                      </button>
+                      <button
+                        className="icon-button"
+                        disabled={!messages.length}
+                        onClick={() => setShowShareDialog(true)}
+                        aria-label="分享当前对话"
+                      >
+                        <Share2 size={17} />
+                      </button>
+                    </div>
+                  </div>
               <ChatMainPanel
               appError={appError}
               onDismissError={() => setAppError(null)}
@@ -1740,13 +1875,10 @@ function App() {
               onSendMessage={handleSendMessage}
               onStopStreaming={stopStreaming}
               onJumpToMessage={jumpToMessage}
-              onToggleSidebarProcess={() => setShowSidebarProcess(prev => !prev)}
+                    onToggleSidebarProcess={() => setMainView("execution")}
               onSelectRequestId={(requestId: string | null) => {
                 setSelectedRequestId(requestId)
-                // Ensure sidebar is visible
-                if (!showSidebarProcess) {
-                  setShowSidebarProcess(true)
-                }
+                      setMainView("execution")
               }}
               models={models}
               selectedModel={effectiveSelectedModel}
@@ -1755,108 +1887,148 @@ function App() {
               hasAvailableModels={hasAvailableModels}
               selectedRequestId={selectedRequestId}
               />
-            ) : mainView === "research" ? (
-              <ResearchView userId={effectiveUserId} />
+                </div>
+              )}
+              {mainView === "bookshelf" && (
+                <BookshelfView
+                  userId={effectiveUserId}
+                  initialEntryId={selectedBook.id}
+                  initialTitle={selectedBook.title}
+                />
+              )}
+              {mainView === "memory" && (
+                <div className="workspace-page">
+                  <MemoryManagementDialog
+                    embedded
+                    open
+                    userId={effectiveUserId}
+                    onOpenChange={() => setMainView("home")}
+                  />
+                </div>
+              )}
+              {(mainView === "search" || mainView === "recommend") && (
+                <DiscoveryWorkspace
+                  key={mainView}
+                  userId={effectiveUserId}
+                  modelId={effectiveSelectedModel}
+                  recommendation={mainView === "recommend"}
+                  onOpenModels={() => setMainView("settings")}
+                />
+              )}
+              {mainView === "research" && (
+                <ResearchView
+                  userId={effectiveUserId}
+                  modelAvailable={hasAvailableModels}
+                  onStart={(objective) => {
+                    setMainView("chat")
+                    void handleSendMessage(
+                      objective,
+                      undefined,
+                      undefined,
+                      undefined,
+                      true,
+                    )
+                  }}
+                />
+              )}
+              {mainView === "settings" && (
+                <div className="workspace-page settings-workspace">
+                  <div className="workspace-page-heading">
+                    <div>
+                      <h1>模型与服务</h1>
+                      <p>管理模型连接、外部搜索与应用服务</p>
+                    </div>
+                  </div>
+                  <div className="workspace-tabs">
+                    <button
+                      className={settingsTab === "models" ? "active" : ""}
+                      onClick={() => setSettingsTab("models")}
+                    >
+                      模型连接
+                    </button>
+                    <button
+                      className={settingsTab === "services" ? "active" : ""}
+                      onClick={() => setSettingsTab("services")}
+                    >
+                      应用服务
+                    </button>
+                  </div>
+                  {settingsTab === "models" ? (
+                    <ProviderConfigDialog
+                      embedded
+                      open
+                      onOpenChange={() => setMainView("home")}
+                      onConfigChanged={refreshModels}
+                    />
             ) : (
-              <BookshelfView userId={effectiveUserId} />
+                    <AppProviderConfigDialog
+                      embedded
+                      open
+                      onOpenChange={() => setMainView("home")}
+                    />
             )}
-          </Suspense>
-        </SidebarInset>
-
-        {/* Right Panel - same width as left sidebar (16rem) */}
-        {mainView === "chat" && <aside className="hidden w-80 min-w-80 flex-col gap-4 bg-[var(--background-elevated)] p-4 md:flex">
-          {/* Top Section: Configuration */}
-          <div className="space-y-2">
-            {/* Utility buttons */}
-            <div className="grid w-full grid-cols-4 gap-1 border border-border bg-card p-1" aria-label="工作区工具">
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                className="h-10 w-full"
-                disabled={messages.length === 0}
-                onClick={() => {
-                  navigator.clipboard.writeText(window.location.href)
-                  setShowShareDialog(true)
-                }}
-                aria-label={t("share.button")}
-                title={t("share.button")}
+                </div>
+              )}
+              {mainView === "usage" && (
+                <div className="workspace-page usage-workspace">
+                  <div className="workspace-page-heading">
+                    <div>
+                      <h1>用量统计</h1>
+                      <p>按会话查看实际输入、输出与Token用量</p>
+                    </div>
+                  </div>
+                  <label className="usage-conversation">
+                    选择会话
+                    <select
+                      value={usageThreadId || threadId}
+                      onChange={(event) => setUsageThreadId(event.target.value)}
               >
-                <Share2 className="size-4" />
-              </Button>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                className="h-10 w-full"
-                onClick={toggleTheme}
-                aria-label={t("theme.switch")}
-                title={t("theme.switch")}
+                      <option value="">选择一个会话</option>
+                      {conversations.map((conversation) => (
+                        <option
+                          key={conversation.thread_id}
+                          value={conversation.thread_id}
               >
-                {theme === "light" ? (
-                  <Sun className="size-4" />
-                ) : (
-                  <Moon className="size-4" />
+                          {conversation.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <TokenStatsPanel
+                    currentConversation={
+                      conversations.find(
+                        (item) =>
+                          item.thread_id === (usageThreadId || threadId),
+                      ) ?? null
+                    }
+                  />
+                </div>
                 )}
-              </Button>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                className="h-10 w-full"
-                onClick={toggleLocale}
-                aria-label={t("language.switch")}
-                title={t("language.switch")}
+              {mainView === "execution" && (
+                <div className="workspace-page execution-workspace">
+                  <div className="workspace-page-heading">
+                    <div>
+                      <h1>本轮执行</h1>
+                      <p>{conversationTitle}</p>
+                    </div>
+                    <button
+                      className="workspace-secondary"
+                      onClick={() => setMainView("chat")}
               >
-                <Languages className="size-4" />
-              </Button>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                className="h-10 w-full"
-                onClick={() => setShowProviderConfig(true)}
-                aria-label={t("provider.configure")}
-                title={t("provider.configure")}
-              >
-                <Settings className="size-4" />
-              </Button>
+                      返回对话
+                    </button>
             </div>
-
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-11 w-full justify-start gap-2 border border-border bg-card px-3"
-              onClick={() => setShowAppProviderConfig(true)}
-              aria-label="应用服务"
-              title="应用服务"
-            >
-              <PlugZap className="size-4" />
-              <span className="truncate text-xs">应用服务</span>
-            </Button>
-
-          </div>
-
-          {/* Middle Section: Turn DAG Sidebar */}
-          <div className="flex-1 min-h-0 overflow-hidden">
-            {mainView === "chat" && !isInitializing && threadId && messages.length > 0 && (
               <TurnDAGSidebar
                 threadId={threadId || null}
                 isStreaming={isStreaming}
                 requestId={selectedRequestId}
                 liveSteps={liveExecutionSteps}
               />
+                </div>
             )}
+            </Suspense>
           </div>
-
-          {/* Bottom Section: Token Stats - only show in chat mode */}
-          {mainView === "chat" && !isInitializing && messages.length > 0 && (
-            <TokenStatsPanel
-              currentConversation={conversations.find(c => c.thread_id === threadId) ?? null}
-            />
-          )}
-        </aside>}
+        </SidebarInset>
       </SidebarProvider>
 
       <ConversationRenameDialog
@@ -1883,6 +2055,15 @@ function App() {
       <ShareDialog
         open={showShareDialog}
         onOpenChange={setShowShareDialog}
+        content={messages
+          .filter(
+            (message) => message.type === "human" || message.type === "ai",
+          )
+          .map(
+            (message) =>
+              `${message.type === "human" ? "用户" : "助手"}\n${message.content}`,
+          )
+          .join("\n\n")}
       />
 
       <MemoryManagementDialog
@@ -1909,27 +2090,6 @@ function App() {
       />
 
       {/* No Model Dialog */}
-      <AlertDialog open={showNoModelDialog} onOpenChange={setShowNoModelDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("model.noModelDialogTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("model.noModelDialogDescription")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("model.noModelDialogCancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                setShowNoModelDialog(false)
-                setShowProviderConfig(true)
-              }}
-            >
-              {t("model.noModelDialogConfirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       {/* Toast notifications */}
       <Toaster />

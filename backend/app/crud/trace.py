@@ -53,7 +53,9 @@ async def get_latest_dag_and_steps(
     return dag, dag.get("steps", []), row.total_steps
 
 
-async def get_dag_by_request_id(db: AsyncSession, request_id: str) -> dict | None:
+async def get_dag_by_request_id(
+    db: AsyncSession, request_id: str, *, thread_id: UUID | None = None
+) -> dict | None:
     """Return the DAG data for a specific request_id.
 
     Args:
@@ -66,6 +68,8 @@ async def get_dag_by_request_id(db: AsyncSession, request_id: str) -> dict | Non
     stmt = select(TraceExecution.dag_data).where(
         TraceExecution.request_id == request_id,
     )
+    if thread_id is not None:
+        stmt = stmt.where(TraceExecution.thread_id == thread_id)
     result = await db.execute(stmt)
     row = result.one_or_none()
     if row is None:

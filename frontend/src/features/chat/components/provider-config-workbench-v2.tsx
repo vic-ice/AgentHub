@@ -44,6 +44,7 @@ import {
 import "./provider-config-workbench-v2.css"
 
 type ProviderConfigDialogProps = {
+  embedded?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   onConfigChanged?: () => void | Promise<void>
@@ -150,6 +151,7 @@ export function ProviderConfigDialog({
   open,
   onOpenChange,
   onConfigChanged,
+  embedded = false,
 }: ProviderConfigDialogProps) {
   const [models, setModels] = useState<ModelInfo[]>([])
   const [providers, setProviders] = useState<ProviderInfo[]>([])
@@ -500,20 +502,16 @@ export function ProviderConfigDialog({
     }, "服务连接已删除")
   }
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="routing-dialog"
-        showCloseButton={false}
-        aria-describedby="routing-workbench-description"
-      >
+  const Title = embedded ? "h2" : DialogTitle
+  const Description = embedded ? "p" : DialogDescription
+  const content = (<>
         <div className="routing-workbench" data-od-id="routing-workbench">
           <header className="rw-mast" data-od-id="routing-mast">
             <div className="rw-mast-copy">
-              <DialogTitle className="rw-title">模型与 Provider</DialogTitle>
-              <DialogDescription id="routing-workbench-description" className="rw-description">
+              <Title className="rw-title">模型连接</Title>
+              <Description id="routing-workbench-description" className="rw-description">
                 统一管理协议适配器、服务连接与模型配置
-              </DialogDescription>
+              </Description>
             </div>
             <dl className="rw-metrics" aria-label="配置摘要" data-od-id="routing-metrics">
               <div><dt>协议适配器</dt><dd>{providers.length}</dd><span>Provider adapters</span></div>
@@ -546,7 +544,7 @@ export function ProviderConfigDialog({
           ) : (
             <div className="rw-console">
               <nav className="rw-provider-index" aria-label="协议适配器" data-od-id="provider-index">
-                <div className="rw-column-heading"><span>01</span><h2>协议适配器</h2></div>
+                <div className="rw-column-heading"><h2>协议适配器</h2></div>
                 <div className="rw-provider-list">
                   {providers.map((provider, index) => {
                     const key = providerKey(provider)
@@ -576,7 +574,7 @@ export function ProviderConfigDialog({
               <main className="rw-records" data-od-id="provider-records">
                 <section className="rw-record-section" aria-labelledby="connection-section-title">
                   <div className="rw-section-heading">
-                    <div><span>02</span><div><h2 id="connection-section-title">服务连接</h2><p>管理 {selectedProvider?.display_name || "当前适配器"} 的 Base URL 与凭据</p></div></div>
+                    <div><div><h2 id="connection-section-title">服务连接</h2><p>管理 {selectedProvider?.display_name || "当前适配器"} 的 Base URL 与凭据</p></div></div>
                     <button type="button" className="rw-primary" onClick={startConnection} disabled={!selectedProvider}><Plus aria-hidden="true" />新建连接</button>
                   </div>
 
@@ -625,7 +623,7 @@ export function ProviderConfigDialog({
 
                 <section className="rw-record-section rw-model-section" aria-labelledby="model-section-title">
                   <div className="rw-section-heading">
-                    <div><span>MODEL</span><div><h2 id="model-section-title">该连接下的模型 <b>{selectedConnectionModels.length}</b></h2><p>{selectedConnection?.name || "适配器默认配置"}</p></div></div>
+                    <div><div><h2 id="model-section-title">该连接下的模型 <b>{selectedConnectionModels.length}</b></h2><p>{selectedConnection?.name || "适配器默认配置"}</p></div></div>
                     <div className="rw-section-tools">
                       <label className="rw-search"><Search aria-hidden="true" /><span className="sr-only">搜索模型</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索模型" /></label>
                       <button type="button" className="rw-secondary" onClick={startModelCreation} disabled={!selectedProvider}><Plus aria-hidden="true" />登记模型</button>
@@ -634,7 +632,7 @@ export function ProviderConfigDialog({
 
                   {isCreatingModel && (
                     <div className="rw-create-sheet" data-od-id="create-model-sheet">
-                      <div className="rw-sheet-head"><div><span>NEW MODEL</span><h3>登记到当前连接</h3></div><button type="button" className="rw-icon-button" onClick={() => setIsCreatingModel(false)} aria-label="取消登记模型"><X aria-hidden="true" /></button></div>
+                      <div className="rw-sheet-head"><div><h3>登记到当前连接</h3></div><button type="button" className="rw-icon-button" onClick={() => setIsCreatingModel(false)} aria-label="取消登记模型"><X aria-hidden="true" /></button></div>
                       <div className="rw-field-grid">
                         <label>模型名称 / model_id<input value={newModel.model_id} onChange={event => setNewModel(current => ({ ...current, model_id: event.target.value }))} placeholder="例如 qwen-max" /></label>
                         <label>模型类型<select value={newModel.model_type} onChange={event => setNewModel(current => ({ ...current, model_type: event.target.value as ModelType }))}>{MODEL_TYPES.map(type => <option key={type} value={type}>{modelTypeLabel(type)}</option>)}</select></label>
@@ -667,7 +665,7 @@ export function ProviderConfigDialog({
               </main>
 
               <aside className="rw-inspector" aria-labelledby="inspector-title" data-od-id="configuration-inspector">
-                <div className="rw-column-heading"><span>03</span><div><h2 id="inspector-title">模型配置</h2><p>配置所选连接的模型与路由策略</p></div></div>
+                <div className="rw-column-heading"><div><h2 id="inspector-title">模型配置</h2><p>配置所选连接的模型与路由策略</p></div></div>
 
                 {selectedProvider && connectionDraft ? (
                   <>
@@ -715,9 +713,9 @@ export function ProviderConfigDialog({
             </div>
           )}
 
-          <footer className="rw-footer"><span>配置层级</span><code>adapter → connection → model</code><p>仅调用现有 API，不改变后端契约。</p></footer>
+
         </div>
-      </DialogContent>
-    </Dialog>
-  )
+</>)
+  if (embedded) return <section className="embedded-workspace model-workspace">{content}</section>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="routing-dialog" showCloseButton={false} aria-describedby="routing-workbench-description">{content}</DialogContent></Dialog>
 }

@@ -94,8 +94,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         # ── Startup ──────────────────────────────────────────────────────
         # System LLM is environment-owned and has no database dependency.
-        init_system_llm()
-        logger.info("System LLM initialized")
+        if init_system_llm() is not None:
+            logger.info("System LLM initialized")
 
         # Canonical order: DB -> ModelManager -> EmbeddingClient -> consumers.
         await init_database_connection()

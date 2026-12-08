@@ -6,7 +6,9 @@ from app.schemas.chat import ChatMessage, UserInput
 from app.services.agent_core.contracts import PublishedAnswer
 from app.services.agent_core.publication.contracts import (
     CommittedPublication,
+    ReceiptEvidenceBundle,
 )
+from app.services.agent_core.publication.response_view import project_external_answer_view
 from app.services.agent_core.publication.graph import (
     build_turn_execution_graph,
 )
@@ -15,6 +17,7 @@ from app.services.agent_core.publication.trace import (
 )
 from app.services.agent_core.turn_contracts import TurnReceipt
 from app.services.conversation import ConversationJournalService
+from app.services.conversation.journal_policy import public_reading_receipts
 
 
 class TurnPublicationCommitter:
@@ -44,6 +47,23 @@ class TurnPublicationCommitter:
             "receipt_refs": list(answer.receipt_refs),
         }
         custom_data.update(dict(answer.custom_data or {}))
+        if turn is not None:
+            reading_receipts = public_reading_receipts([
+                action.output
+                for receipt in turn.plan_receipts
+                for action in receipt.actions
+                if action.status == "completed" and action.operation == "remember_memory_v2"
+            ])
+            if reading_receipts:
+                custom_data["reading_receipts"] = reading_receipts
+            evidence = [
+                ReceiptEvidenceBundle(plan=round_receipt.plan, receipt=round_receipt.receipt)
+                for round_receipt in turn.rounds
+                if round_receipt.plan is not None and round_receipt.receipt is not None
+            ]
+            view = project_external_answer_view(evidence, user_request=user_input.content)
+            if view is not None and view.books:
+                custom_data["book_recommendations"] = [book.model_dump(mode="json") for book in view.books]
         message = ChatMessage(
             type="ai",
             content=answer.content,

@@ -43,6 +43,7 @@ import type {
 } from "@/types"
 
 type AppProviderConfigDialogProps = {
+  embedded?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -141,7 +142,7 @@ function ProviderIcon({ type }: { type: AppProviderType }) {
   return <PlugZap className="size-4" aria-hidden="true" />
 }
 
-export function AppProviderConfigDialog({ open, onOpenChange }: AppProviderConfigDialogProps) {
+export function AppProviderConfigDialog({ open, onOpenChange, embedded = false }: AppProviderConfigDialogProps) {
   const [providers, setProviders] = useState<AppProviderConfig[]>([])
   const [selectedKey, setSelectedKey] = useState("")
   const [enabled, setEnabled] = useState(false)
@@ -237,14 +238,14 @@ export function AppProviderConfigDialog({ open, onOpenChange }: AppProviderConfi
     }
   }
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-hidden p-0 sm:max-w-5xl" data-od-id="app-services-dialog">
+  const Title = embedded ? "h2" : DialogTitle
+  const Description = embedded ? "p" : DialogDescription
+  const content = (<>
         <DialogHeader className="border-b border-border px-6 pb-5 pt-6">
-          <DialogTitle className="text-2xl">应用服务</DialogTitle>
-          <DialogDescription className="mt-2 max-w-2xl leading-6">
-            管理记忆、研究观察与网页搜索。这里只配置应用能力；模型和 Provider 连接仍在“模型配置”中管理。
-          </DialogDescription>
+          <Title className="text-2xl">应用服务</Title>
+          <Description className="mt-2 max-w-2xl leading-6">
+            配置长期记忆、研究过程观察与网页搜索服务。
+          </Description>
         </DialogHeader>
 
         <div className="grid min-h-0 grid-cols-1 md:grid-cols-[230px_minmax(0,1fr)]">
@@ -380,7 +381,7 @@ export function AppProviderConfigDialog({ open, onOpenChange }: AppProviderConfi
             )}
           </section>
         </div>
-      </DialogContent>
-    </Dialog>
-  )
+</>)
+  if (embedded) return <section className="embedded-workspace service-workspace">{content}</section>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[90vh] overflow-hidden p-0 sm:max-w-5xl" data-od-id="app-services-dialog">{content}</DialogContent></Dialog>
 }

@@ -335,16 +335,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_system_default_llm(self) -> "Settings":
-        """Validate the system-level default LLM is fully configured.
+        """Validate an optional environment-provided default model.
 
-        SYSTEM_DEFAULT_LLM_MODEL + SYSTEM_DEFAULT_LLM_API_KEY are REQUIRED —
-        they back the agent's compile-time default model and every internal/
-        implicit LLM call (summarization, long-term memory, title generation,
-        etc.).
-
-        SYSTEM_DEFAULT_LLM_MODEL must be in "provider/model-id" form so the
-        provider can be parsed for provider-specific extra_body handling.
+        Both values may be omitted during setup. Internal model calls then use
+        the default model configured through the application's model manager.
+        When supplied, the model and key must form a complete pair.
         """
+        if self.SYSTEM_DEFAULT_LLM_MODEL is None and self.SYSTEM_DEFAULT_LLM_API_KEY is None:
+            return self
         if (
             self.SYSTEM_DEFAULT_LLM_MODEL is None
             or self.SYSTEM_DEFAULT_LLM_API_KEY is None

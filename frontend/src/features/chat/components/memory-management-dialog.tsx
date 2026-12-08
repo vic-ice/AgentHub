@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react"
 
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -25,6 +26,7 @@ import { formatErrorForDisplay } from "@/lib/errors"
 import type { MemoryAdminFact } from "@/types"
 
 type MemoryManagementDialogProps = {
+  embedded?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   userId: string | null
@@ -302,6 +304,7 @@ export function MemoryManagementDialog({
   open,
   onOpenChange,
   userId,
+  embedded = false,
 }: MemoryManagementDialogProps) {
   const [facts, setFacts] = useState<MemoryAdminFact[]>([])
   const [activeCategory, setActiveCategory] = useState("all")
@@ -314,6 +317,7 @@ export function MemoryManagementDialog({
   const [historyData, setHistoryData] = useState<Record<string, MemoryAdminFact[]>>({})
   const [historyLoading, setHistoryLoading] = useState<Set<string>>(new Set())
   const [historyErrors, setHistoryErrors] = useState<Record<string, string>>({})
+  const [pendingForget, setPendingForget] = useState<MemoryAdminFact | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
   const sortedFacts = useMemo(
@@ -451,7 +455,7 @@ export function MemoryManagementDialog({
   }
 
   const handleForget = async (fact: MemoryAdminFact) => {
-    if (!userId || !window.confirm("确定遗忘这条记忆吗？历史记录会保留遗忘标记。")) return
+    if (!userId) return
     setBusyKey(fact.memory_key)
     setError(null)
     try {
@@ -471,19 +475,19 @@ export function MemoryManagementDialog({
     }
   }
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-hidden p-0 sm:max-w-5xl" data-od-id="memory-center-dialog">
+  const Title = embedded ? "h1" : DialogTitle
+  const Description = embedded ? "p" : DialogDescription
+  const content = (<>
         <DialogHeader className="border-b border-border px-6 pb-5 pt-6">
           <div className="flex items-start justify-between gap-5 pr-8">
             <div>
-              <DialogTitle className="flex items-center gap-2 text-2xl">
+              <Title className="flex items-center gap-2 text-2xl">
                 <Brain className="size-5 text-primary" aria-hidden="true" />
-                记忆中心
-              </DialogTitle>
-              <DialogDescription className="mt-2 max-w-2xl text-sm leading-6">
+                长期记忆
+              </Title>
+              <Description className="mt-2 max-w-2xl text-sm leading-6">
                 查看系统正在使用的事实，必要时编辑、回看版本或明确遗忘。修改会保留版本链，不会静默覆盖。
-              </DialogDescription>
+              </Description>
             </div>
             <Button type="button" variant="outline" onClick={() => void loadFacts()} disabled={isLoading || !userId}>
               <RefreshCw className={`size-4 ${isLoading ? "animate-spin" : ""}`} aria-hidden="true" />
@@ -515,7 +519,7 @@ export function MemoryManagementDialog({
             ))}
           </aside>
 
-          <section className="min-w-0 overflow-y-auto" style={{ maxHeight: "68vh" }} data-od-id="memory-fact-list">
+          <section className="min-w-0 overflow-y-auto" style={{ maxHeight: embedded ? "none" : "68vh" }} data-od-id="memory-fact-list">
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-background/95 px-5 py-3 backdrop-blur">
               <p className="text-sm font-medium">{activeCategory === "all" ? "当前记忆" : displayCategoryLabel(activeCategory)}</p>
               <p className="font-mono text-xs text-muted-foreground">{visibleFacts.length} 条</p>
@@ -615,11 +619,11 @@ export function MemoryManagementDialog({
                             </Button>
                           ) : null}
                           {fact.can_forget ? (
-                            <Button type="button" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => void handleForget(fact)} disabled={busyKey === fact.memory_key}>
+                            <Button type="button" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => setPendingForget(fact)} disabled={busyKey === fact.memory_key}>
                               <Trash2 className="size-4" aria-hidden="true" />遗忘
                             </Button>
                           ) : fact.category_key === "reading" ? (
-                            <span className="self-center px-2 text-xs text-muted-foreground">在书架中管理</span>
+                            <button type="button" className="workspace-text-button" onClick={() => window.dispatchEvent(new CustomEvent("agenthub:navigate", { detail: { view: "bookshelf", title: String(fact.value.book_title ?? "") } }))}>查看书架 →</button>
                           ) : null}
                         </div>
                       )}
@@ -660,7 +664,19 @@ export function MemoryManagementDialog({
             )}
           </section>
         </div>
-      </DialogContent>
-    </Dialog>
-  )
+        <AlertDialog open={Boolean(pendingForget)} onOpenChange={next => { if (!next) setPendingForget(null) }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>遗忘这条记忆？</AlertDialogTitle>
+              <AlertDialogDescription>确认后会将这条记忆标记为遗忘，并保留历史版本。</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>取消</AlertDialogCancel>
+              <AlertDialogAction onClick={() => { if (pendingForget) void handleForget(pendingForget) }}>确认遗忘</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+</>)
+  if (embedded) return <section className="embedded-workspace memory-workspace">{content}</section>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[90vh] overflow-hidden p-0 sm:max-w-5xl" data-od-id="memory-center-dialog">{content}</DialogContent></Dialog>
 }

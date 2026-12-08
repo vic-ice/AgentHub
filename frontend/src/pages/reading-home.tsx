@@ -1,56 +1,265 @@
-import { ArrowRight, BookOpen, Brain, MessageSquare, SearchCheck } from "lucide-react"
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  ArrowRight,
+  BookOpen,
+  Brain,
+  Clock3,
+  FlaskConical,
+  MessageSquare,
+  RefreshCw,
+} from "lucide-react";
+import { getBookshelf, listResearchRuns } from "@/lib/api";
+import { formatErrorForDisplay } from "@/lib/errors";
+import {
+  BookCover,
+  EVALUATION_LABELS,
+  ReadingBadge,
+  navigateToBook,
+} from "@/features/workspace/book-presentation";
+import type { ResearchRun, ShelfBook } from "@/types";
 
-type ReadingHomeProps = {
-  userName?: string
-  onOpenChat: () => void
-  onOpenBookshelf: () => void
-  onOpenMemory: () => void
-  onOpenResearch: () => void
-}
+type Props = {
+  userId: string | null;
+  modelAvailable: boolean;
+  onOpenModels: () => void;
+  onOpenChat: () => void;
+  onOpenBookshelf: () => void;
+  onOpenMemory: () => void;
+  onOpenResearch: () => void;
+  onSend: (text: string) => void;
+};
 
-export function ReadingHome({ userName, onOpenChat, onOpenBookshelf, onOpenMemory, onOpenResearch }: ReadingHomeProps) {
-  const entries = [
-    { title: "智能对话", icon: MessageSquare, description: "用自然语言更新阅读状态、评价和备注，也可以查找图书、获取个性化推荐。", action: "开始对话", onClick: onOpenChat },
-    { title: "我的书架", icon: BookOpen, description: "查看想读、在读与已读图书。点击图书封面，核对阅读状态、评价和备注。", action: "进入我的书架", onClick: onOpenBookshelf },
-    { title: "长期记忆", icon: Brain, description: "查看当前有效的个人偏好与阅读事实，按需编辑、查看历史版本或遗忘。", action: "查看当前记忆", onClick: onOpenMemory },
-    { title: "深度研究", icon: SearchCheck, description: "在对话中显式开启深度研究；在这里回顾研究任务、最终报告与研究详情。", action: "查看研究记录", onClick: onOpenResearch },
-  ]
-
+export function ReadingHome(props: Props) {
+  const [books, setBooks] = useState<ShelfBook[]>([]);
+  const [research, setResearch] = useState<ResearchRun[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const [input, setInput] = useState("");
+  useEffect(() => {
+    if (!props.userId) return;
+    let active = true;
+    setLoading(true);
+    setError("");
+    Promise.allSettled([
+      getBookshelf({ userId: props.userId }),
+      listResearchRuns({ userId: props.userId, limit: 3 }),
+    ]).then(([shelf, runs]) => {
+      if (!active) return;
+      if (shelf.status === "fulfilled") setBooks(shelf.value.items);
+      else setError(formatErrorForDisplay(shelf.reason, "无法读取书架"));
+      if (runs.status === "fulfilled") setResearch(runs.value.runs);
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [props.userId, revision]);
+  const counts = [
+    ["全部", books.length],
+    [
+      "想读",
+      books.filter((book) => book.reading_status === "want_to_read").length,
+    ],
+    ["在读", books.filter((book) => book.reading_status === "reading").length],
+    ["已读", books.filter((book) => book.reading_status === "read").length],
+    ["弃读", books.filter((book) => book.reading_status === "dropped").length],
+  ];
+  const current = books
+    .filter((book) => book.reading_status === "reading")
+    .slice(0, 3);
+  const recent = [...books]
+    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+    .slice(0, 2);
+  function send(event: FormEvent) {
+    event.preventDefault();
+    if (input.trim()) props.onSend(input.trim());
+  }
   return (
-    <section aria-label="个人阅读工作台" className="min-h-0 flex-1 overflow-y-auto bg-muted/20">
-      <div className="mx-auto max-w-6xl space-y-8 px-6 py-9 sm:px-10 sm:py-12">
-        <section className="space-y-4">
-          <p className="text-sm font-medium tracking-widest text-primary">个人阅读工作台</p>
-          <h1 className="text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">让阅读有记录，让推荐更懂你</h1>
-          <p className="max-w-3xl text-base leading-8 text-muted-foreground">
-            {userName ? `${userName}，欢迎回来。` : "欢迎来到你的阅读空间。"}通过对话表达阅读情况，在书架核对保存结果，再用持续积累的偏好与反馈发现新书。
-          </p>
-        </section>
-
-        <section aria-label="系统功能入口" className="grid gap-5 md:grid-cols-2">
-          {entries.map(({ title, icon: Icon, description, action, onClick }) => (
-            <article key={title} className="flex flex-col items-start rounded-xl border border-border bg-background p-6 shadow-sm sm:p-7">
-              <div className="mb-4 flex items-center gap-3">
-                <span className="rounded-lg bg-primary/10 p-2.5 text-primary"><Icon className="size-5" /></span>
-                <h2 className="text-xl font-semibold">{title}</h2>
-              </div>
-              <p className="mb-5 max-w-xl flex-1 text-sm leading-7 text-muted-foreground">{description}</p>
-              <button type="button" onClick={onClick} className="inline-flex items-center gap-2 rounded-md text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4">
-                {action}<ArrowRight className="size-4" />
-              </button>
-            </article>
-          ))}
-        </section>
-
-        <section className="rounded-xl border border-border bg-background px-6 py-5">
-          <h2 className="mb-3 text-base font-semibold">第一次使用，从这里开始</h2>
-          <ol className="grid gap-4 text-sm leading-7 text-muted-foreground lg:grid-cols-3">
-            <li><span className="font-semibold text-foreground">01 · 表达阅读情况</span><br />在智能对话中说明书名、阅读状态、评价和备注。</li>
-            <li><span className="font-semibold text-foreground">02 · 核对保存结果</span><br />进入我的书架，点击封面查看这本书的阅读详情。</li>
-            <li><span className="font-semibold text-foreground">03 · 继续发现新书</span><br />在对话中提出“根据我的书架推荐不重复的新书”。</li>
-          </ol>
-        </section>
+    <div className="workspace-page">
+      <div className="workspace-page-heading">
+        <div>
+          <h1>阅读工作台</h1>
+          <p>阅读资产、最近更新与研究记录</p>
+        </div>
+        <button
+          className="workspace-secondary"
+          onClick={() => setRevision(revision + 1)}
+          disabled={loading}
+        >
+          <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+          刷新
+        </button>
       </div>
-    </section>
-  )
+      {error && (
+        <div className="workspace-error" role="alert">
+          {error}
+          <button onClick={() => setRevision(revision + 1)}>重试</button>
+        </div>
+      )}
+      <div className="overview-grid">
+        <div className="overview-main">
+          <section className="workspace-counts" aria-label="书架阅读状态统计">
+            {counts.map(([label, value]) => (
+              <button key={label} onClick={props.onOpenBookshelf}>
+                <span>{label}</span>
+                <strong>{loading ? "—" : value}</strong>
+              </button>
+            ))}
+          </section>
+          <section className="workspace-panel">
+            <div className="workspace-panel-heading">
+              <h2>
+                <BookOpen size={19} />
+                正在阅读
+              </h2>
+              <button onClick={props.onOpenBookshelf}>
+                查看书架 <ArrowRight size={15} />
+              </button>
+            </div>
+            {loading ? (
+              <div className="workspace-loading">正在读取书架…</div>
+            ) : current.length ? (
+              current.map((book) => (
+                <div className="overview-book" key={book.id}>
+                  <BookCover title={book.title} url={book.cover_url} />
+                  <div className="min-w-0 flex-1">
+                    <h3>{book.title}</h3>
+                    <div className="book-facts">
+                      <ReadingBadge status={book.reading_status} />
+                      <span>
+                        {book.evaluation
+                          ? EVALUATION_LABELS[book.evaluation]
+                          : "未评价"}
+                      </span>
+                    </div>
+                    <p className="muted">{book.note || "暂无阅读备注"}</p>
+                  </div>
+                  <button
+                    className="workspace-secondary"
+                    onClick={() => navigateToBook(book.id)}
+                  >
+                    继续管理 <ArrowRight size={15} />
+                  </button>
+                </div>
+              ))
+            ) : (
+              <div className="workspace-empty">
+                <BookOpen size={28} />
+                <p>当前没有在读图书</p>
+                <button
+                  className="workspace-secondary"
+                  onClick={props.onOpenBookshelf}
+                >
+                  去书架选择图书
+                </button>
+              </div>
+            )}
+          </section>
+          <section className="workspace-panel">
+            <div className="workspace-panel-heading">
+              <h2>
+                <FlaskConical size={19} />
+                最近研究
+              </h2>
+              <button onClick={props.onOpenResearch}>
+                全部研究 <ArrowRight size={15} />
+              </button>
+            </div>
+            {research.length ? (
+              research.map((run) => (
+                <button
+                  className="overview-research"
+                  key={run.id}
+                  onClick={props.onOpenResearch}
+                >
+                  <span>{run.objective}</span>
+                  <span className="muted">
+                    {run.status === "completed"
+                      ? "已完成"
+                      : run.status === "failed"
+                        ? "失败"
+                        : run.status === "cancelled"
+                          ? "已停止"
+                          : "进行中"}
+                  </span>
+                  <ArrowRight size={16} />
+                </button>
+              ))
+            ) : (
+              <div className="workspace-empty compact">
+                <p>还没有研究记录</p>
+                <button
+                  className="workspace-text-button"
+                  onClick={props.onOpenChat}
+                >
+                  前往对话开启深度研究
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+        <div className="overview-aside">
+          <section className="workspace-panel">
+            <div className="workspace-panel-heading">
+              <h2>
+                <Clock3 size={19} />
+                最近更新
+              </h2>
+            </div>
+            {recent.length ? (
+              recent.map((book) => (
+                <div className="recent-update" key={book.id}>
+                  <BookOpen size={17} />
+                  <div>
+                    <h3>{book.title}</h3>
+                    <div className="book-facts">
+                      <ReadingBadge status={book.reading_status} />
+                      {book.evaluation && (
+                        <span>{EVALUATION_LABELS[book.evaluation]}</span>
+                      )}
+                    </div>
+                    {book.note && <p>{book.note}</p>}
+                    <time>
+                      {new Date(book.updated_at).toLocaleString("zh-CN")}
+                    </time>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p className="workspace-empty">图书更新后会在这里显示。</p>
+            )}
+          </section>
+          <section className="workspace-panel quick-record">
+            <h2>
+              <MessageSquare size={19} />
+              记录阅读情况
+            </h2>
+            <form onSubmit={send}>
+              <textarea
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                aria-label="阅读管理指令"
+                placeholder="例如，把《必然》设为在读，并记下我的阅读评价…"
+              />
+              <button className="workspace-primary" disabled={!input.trim() || !props.modelAvailable}>
+                发送 <ArrowRight size={16} />
+              </button>
+            </form>
+            {!props.modelAvailable && <button type="button" className="workspace-text-button px-5" onClick={props.onOpenModels}>配置模型后可发送阅读指令 →</button>}
+            <div className="quick-record-links">
+              <button onClick={props.onOpenMemory}>
+                <Brain size={17} />
+                长期记忆
+              </button>
+              <button onClick={props.onOpenResearch}>
+                <FlaskConical size={17} />
+                深度研究
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
 }

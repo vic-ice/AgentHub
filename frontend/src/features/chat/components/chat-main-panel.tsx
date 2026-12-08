@@ -457,9 +457,8 @@ export function ChatMainPanel({
         ].join(" ")}>
           {messages.length === 0 ? (
             <div className="mx-auto mb-4 max-w-2xl text-center">
-              <p className="font-mono text-xs font-semibold tracking-[0.1em] text-primary">新对话</p>
-              <h1 className="mt-3 text-4xl font-semibold sm:text-5xl">今天想读什么？</h1>
-              <p className="mt-4 text-[16px] leading-7 text-muted-foreground">通过对话更新阅读状态、评价和备注，或根据书架寻找新书。需要多来源比较时，可显式开启深度搜索。</p>
+              <h2 className="text-2xl font-medium sm:text-3xl">今天想读什么？</h2>
+              <p className="mt-4 text-[16px] leading-7 text-muted-foreground">记录阅读进度、管理评价与备注，按书架和偏好寻找下一本书。</p>
             </div>
           ) : null}
           <div className="flex flex-wrap gap-2 justify-center">
@@ -480,6 +479,12 @@ export function ChatMainPanel({
             ) : null}
           </div>
 
+          {!hasAvailableModels && !isInitializing && (
+            <div className="workspace-panel model-setup-prompt">
+              <span>配置对话模型后，即可发送阅读管理指令。</span>
+              <Button type="button" variant="outline" onClick={onOpenModelConfig}>配置模型</Button>
+            </div>
+          )}
           <PromptInput
             className="chat-composer h-auto min-h-14 border-0 bg-transparent [&_[data-slot=input-group]]:rounded-[26px] [&_[data-slot=input-group]]:border-border/70 [&_[data-slot=input-group]]:bg-card [&_[data-slot=input-group]]:shadow-sm [&_[data-slot=input-group]]:transition-[border-color,box-shadow,background-color] [&_[data-slot=input-group]]:duration-150 hover:[&_[data-slot=input-group]]:border-foreground/20 focus-within:[&_[data-slot=input-group]]:border-primary/35 focus-within:[&_[data-slot=input-group]]:shadow-md"
             data-od-id="chat-composer"

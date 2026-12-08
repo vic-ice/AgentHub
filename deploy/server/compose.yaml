@@ -1,0 +1,74 @@
+name: agenthub-reading
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.2-pg18-trixie
+    restart: unless-stopped
+    mem_limit: 256m
+    memswap_limit: 512m
+    cpus: 0.5
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=48MB
+      - -c
+      - max_connections=30
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=32MB
+    volumes:
+      - database:/var/lib/postgresql
+      - ../../backend/scripts/init-pgvector.sql:/docker-entrypoint-initdb.d/00-vector.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  backend:
+    image: agenthub-reading-backend:20261117.1
+    build:
+      context: ../../backend
+    restart: unless-stopped
+    mem_limit: 768m
+    memswap_limit: 1536m
+    cpus: 1.0
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      HOST: 0.0.0.0
+      PORT: "8080"
+      MODE: prod
+      UVICORN_RELOAD: "false"
+      POSTGRES_MIN_CONNECTIONS_PER_POOL: "1"
+      POSTGRES_MAX_CONNECTIONS_PER_POOL: "3"
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    ports:
+      - 127.0.0.1:18081:8080
+    volumes:
+      - covers:/app/data/book_covers
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, curl, -fsS, http://127.0.0.1:8080/health]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    logging: *logging
+
+volumes:
+  database:
+  covers:

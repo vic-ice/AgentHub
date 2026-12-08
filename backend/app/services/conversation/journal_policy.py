@@ -53,6 +53,9 @@ def assistant_event_metadata(message: ChatMessage) -> dict[str, Any]:
 
     custom = message.custom_data or {}
     safe_custom: dict[str, Any] = {}
+    reading_receipts = public_reading_receipts(custom.get("reading_receipts"))
+    if reading_receipts:
+        safe_custom["reading_receipts"] = reading_receipts
     runtime_trace = custom.get("runtime_trace")
     if isinstance(runtime_trace, dict):
         safe_custom["runtime_trace"] = {
@@ -84,6 +87,38 @@ def assistant_event_metadata(message: ChatMessage) -> dict[str, Any]:
             "custom_data": safe_custom,
         }
     }
+
+
+def public_reading_receipts(value: Any) -> list[dict[str, Any]]:
+    """Keep committed reading fields for the UI, without runtime payloads."""
+    if not isinstance(value, list):
+        return []
+    receipts = []
+    for item in value:
+        if not isinstance(item, dict) or item.get("status") not in (
+            "committed", "partial", "noop_duplicate"
+        ):
+            continue
+        raw_changes = item.get("reading_changes")
+        if not isinstance(raw_changes, list):
+            continue
+        changes = []
+        for change in raw_changes:
+            if not isinstance(change, dict) or not isinstance(change.get("title"), str):
+                continue
+            changes.append({
+                key: change[key]
+                for key in ("title", "reading_status", "evaluation", "note")
+                if key in change and (change[key] is None or isinstance(change[key], str))
+            })
+        if changes:
+            question = item.get("clarification_question")
+            receipts.append({
+                "status": item["status"],
+                "reading_changes": changes,
+                "clarification_question": question if isinstance(question, str) else "",
+            })
+    return receipts
 
 
 def receipt_references(message: ChatMessage) -> list[str]:
